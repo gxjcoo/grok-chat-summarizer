@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "grok-chat-summarizer"
+version = "0.2.0"
+description = "Universal chat log & document summarizer CLI powered by xAI Grok API (with local WeChat DB support)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.9"
+dependencies = [
+    "python-dotenv>=1.0.0",
+]
+
+[project.optional-dependencies]
+wechat = ["wechat-cli>=0.2.4"]
+anthropic = ["anthropic>=0.40.0"]
+docx = ["python-docx>=1.1.0"]
+pdf = ["weasyprint>=60.0"]
+
+[project.scripts]
+grok-summarizer = "main:main"
+
+[tool.setuptools]
+py-modules = [
+    "accounts",
+    "agent",
+    "classifier",
+    "collector",
+    "config",
+    "exporter",
+    "gen_report",
+    "gen_weekly_report",
+    "html_to_pdf",
+    "ingest",
+    "llm",
+    "main",
+    "report_renderer",
+    "stats",
+    "summarizer",
+]

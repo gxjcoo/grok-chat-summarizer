@@ -1,6 +1,8 @@
-"""聊天记录 LLM 总结器 — 信息特征驱动"""
+"""聊天记录与文档 LLM 总结器 — 信息特征驱动 + Grok API 优先"""
+from __future__ import annotations
 from datetime import date
 from pathlib import Path
+from typing import Iterator
 
 import config
 import llm
@@ -13,6 +15,8 @@ def summarize_session(
     metadata: dict = None,
     time_range: str = "",
     style: str = "work",
+    provider: str = None,
+    model: str = None,
 ) -> str:
     """
     对单个会话生成结构化摘要（信息特征驱动）。
@@ -75,7 +79,7 @@ def summarize_session(
         )
 
     try:
-        return llm.complete(prompt)
+        return llm.complete(prompt, provider_name=provider, model=model)
     except Exception as e:
         raise RuntimeError(f"LLM 调用失败：{e}") from e
 
@@ -179,3 +183,120 @@ def save_report(report_text: str, output_path: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(report_text, encoding="utf-8")
     print(f"[+] 报告已保存：{path}")
+
+
+def build_file_prompt(
+    parsed,
+    style: str = "auto",
+    lang: str = "auto",
+    max_chars: int = 24000,
+) -> tuple[str, str, str]:
+    """
+    根据通用解析结果构造提示词。
+
+    返回:
+        (prompt, resolved_style, resolved_lang)
+    """
+    text = parsed.text or ""
+    if len(text) > max_chars:
+        text = text[:max_chars] + "\n... (truncated)"
+
+    resolved_lang = parsed.language if lang == "auto" else lang
+    if style == "auto":
+        resolved_style = "doc" if parsed.source_type == "document" else "work"
+    else:
+        resolved_style = style
+
+    m = parsed.metadata or {}
+    keywords = m.get("keywords") or ("None" if resolved_lang == "en" else "无")
+    time_range = parsed.time_range or ("N/A" if resolved_lang == "en" else "未指定")
+    is_group = m.get("active_participants", 1) > 2
+
+    if resolved_style == "doc":
+        tpl = config.DOCUMENT_SUMMARY_PROMPT_EN if resolved_lang == "en" else config.DOCUMENT_SUMMARY_PROMPT
+        prompt = tpl.format(
+            doc_name=parsed.title,
+            char_count=m.get("char_count", len(text)),
+            keywords=keywords,
+            content=text,
+        )
+    elif resolved_style == "newspaper":
+        tpl = config.GROUP_NEWSPAPER_PROMPT_EN if resolved_lang == "en" else config.GROUP_NEWSPAPER_PROMPT
+        prompt = tpl.format(
+            chat_name=parsed.title,
+            time_range=time_range,
+            msg_count=m.get("msg_count", "?"),
+            active_participants=m.get("active_participants", "?"),
+            keywords=keywords,
+            messages=text,
+        )
+    else:
+        if resolved_lang == "en":
+            prompt = config.CHAT_SUMMARY_PROMPT_EN.format(
+                chat_name=parsed.title,
+                chat_type="Group Chat" if is_group else "Direct Chat",
+                time_range=time_range,
+                msg_count=m.get("msg_count", "?"),
+                active_participants=m.get("active_participants", "?"),
+                keywords=keywords,
+                messages=text,
+            )
+        elif is_group:
+            prompt = config.GROUP_SUMMARY_PROMPT.format(
+                chat_name=parsed.title,
+                time_range=time_range,
+                msg_count=m.get("msg_count", "?"),
+                participant_count=m.get("participant_count", "?"),
+                active_participants=m.get("active_participants", "?"),
+                keywords=keywords,
+                messages=text,
+            )
+        else:
+            prompt = config.SESSION_SUMMARY_PROMPT.format(
+                chat_name=parsed.title,
+                chat_type="单聊",
+                time_range=time_range,
+                msg_count=m.get("msg_count", "?"),
+                participant_count=m.get("participant_count", "?"),
+                keywords=keywords,
+                messages=text,
+            )
+
+    return prompt, resolved_style, resolved_lang
+
+
+def summarize_parsed(
+    parsed,
+    style: str = "auto",
+    lang: str = "auto",
+    provider: str = None,
+    model: str = None,
+    max_chars: int = 24000,
+) -> str:
+    """对 ParsedInput 生成完整摘要"""
+    if not parsed.text.strip():
+        return "(Empty input)"
+    prompt, _, _ = build_file_prompt(parsed, style=style, lang=lang, max_chars=max_chars)
+    try:
+        return llm.complete(prompt, provider_name=provider, model=model)
+    except Exception as e:
+        raise RuntimeError(f"LLM 调用失败：{e}") from e
+
+
+def stream_summarize_parsed(
+    parsed,
+    style: str = "auto",
+    lang: str = "auto",
+    provider: str = None,
+    model: str = None,
+    max_chars: int = 24000,
+) -> Iterator[str]:
+    """对 ParsedInput 流式生成摘要"""
+    if not parsed.text.strip():
+        yield "(Empty input)"
+        return
+    prompt, _, _ = build_file_prompt(parsed, style=style, lang=lang, max_chars=max_chars)
+    try:
+        yield from llm.stream_complete(prompt, provider_name=provider, model=model)
+    except Exception as e:
+        raise RuntimeError(f"LLM 流式调用失败：{e}") from e

@@ -1,163 +1,144 @@
-# 微信聊天记录总结器
+# Grok Chat & Document Summarizer
 
-基于本地微信数据库 + LLM 的聊天记录分析工具，支持工作群/非工作群自动风格适配、发言统计、热词分析、多格式导出。
+> **Powered by xAI Grok API** · Zero-bloat Python CLI for turning noisy chat logs (TXT / JSON / JSONL / CSV / stdin / local WeChat DB) and long documents into structured reports, action items, or newspaper-style digests.
 
-## 功能特性
+[中文文档 (README_CN.md)](./README_CN.md)
 
-- **智能风格适配**：自动判断会话类型，工作群输出正规报告，非工作群输出娱乐报纸
-- **结构化摘要**：行动项、决策、待办、风险自动提取
-- **7 大统计模块**：发言排行、群天气、活跃脉搏、热词、媒体产出、链接雷达、Emoji 风云榜
-- **多模型支持**：Anthropic / OpenAI / DeepSeek / Kimi / MiniMax / 通义千问 / Gemini / 本地模型
-- **多格式导出**：Markdown / HTML / PDF / Word
+## Why This Tool?
 
-## 项目结构
+Teams and developers drown in chat threads, meeting transcripts, and exported logs. **Grok Chat & Document Summarizer** uses the **xAI Grok API** (with native SSE streaming and zero heavy SDK dependencies) to automatically detect whether your input is a work discussion, a casual group chat, or a technical document—and distill it into clean Markdown, HTML, PDF, or Word reports.
 
-```
-wechat_summarizer/
-├── agent.py           # Agent 接口（供 AI Agent 调用）
-├── main.py           # CLI 入口
-├── config.py         # 配置（路径、提示词模板）
-├── accounts.py       # 账号注册与管理
-├── collector.py      # 消息采集
-├── summarizer.py     # LLM 摘要生成
-├── classifier.py     # LLM 风格判断
-├── report_renderer.py # 双风格渲染器
-├── stats.py          # 统计模块
-├── exporter.py       # 多格式导出
-├── llm.py           # 多模型适配层
-├── SKILL.md         # Claude Code Skill 定义
-├── requirements.txt
-└── .env.example
-```
+### Key Features
 
-## 快速开始
+- **Native xAI Grok API First**: Built-in `GrokProvider` (`https://api.x.ai/v1/chat/completions`) with `--stream` SSE output, custom model override (`grok-3-mini`, `grok-3`, etc.), and clear diagnostics.
+- **Universal Input Ingestion**: Summarize `.txt`, `.md`, `.json` (Telegram/Slack/custom), `.jsonl`, `.csv`, or `stdin` pipes (`cat notes.md | grok-summarizer file -`).
+- **Auto Language & Style Adaptation**:
+  - Automatically detects Chinese vs. English input (`--lang auto|zh|en`).
+  - Automatically chooses between **Work Report**, **Newspaper Digest**, and **Document Summary** (`--style auto|work|newspaper|doc`).
+- **Multi-Provider Fallback**: Supports xAI Grok (default), Anthropic, OpenAI, Gemini, DeepSeek, DashScope, Kimi, MiniMax, and local OpenAI-compatible servers (Ollama / LM Studio).
+- **Multi-Format Export**: Export summaries directly to `.md`, `.html`, `.pdf`, or `.docx`.
+- **WeChat Local DB Mode (Optional)**: Full backward compatibility for local WeChat database summarization (`register`, `sessions`, `summary`, `daily`) with 7 built-in statistical modules.
+- **Zero-Key Dry Run**: Inspect parsed metadata, extracted keywords, estimated prompt tokens, and rendered prompts locally with `--dry-run`.
 
-### 1. 安装
+---
+
+## Quick Start
+
+### 1. Install
 
 ```bash
-git clone <your-repo-url>
-cd wechat_summarizer
-pip install -r requirements.txt
+git clone https://github.com/gxjcoo/wechat-summarizer1.git
+cd wechat-summarizer1
+pip install -e .
 ```
 
-### 2. 配置
+*(Or simply `pip install -r requirements.txt` and run via `python main.py`.)*
+
+### 2. Configure xAI Grok API Key
 
 ```bash
 cp .env.example .env
-# 编辑 .env，填入 LLM_PROVIDER 和对应的 API Key
 ```
 
-### 3. 注册账号
+Edit `.env`:
+
+```env
+LLM_PROVIDER=grok
+XAI_API_KEY=xai-your-api-key
+XAI_MODEL=grok-3-mini
+```
+
+Verify your provider configuration:
 
 ```bash
-python main.py register \
-  --db-dir "C:\Users\xxx\WeChat Files\xxx\db_storage" \
-  --purpose "工作号"
+grok-summarizer providers
 ```
 
-### 4. 使用
+### 3. Summarize Any Chat Log or Document
 
 ```bash
-# 查看会话列表
-python main.py sessions --account-id wx_xxxxxxxx
+# Preview parsing & prompt without spending tokens
+grok-summarizer file examples/team_chat_en.txt --dry-run
 
-# 总结指定会话
-python main.py summary --account-id wx_xxxxxxxx --username 对方username
+# Stream a structured summary using xAI Grok
+grok-summarizer file examples/team_chat_en.txt --stream
 
-# 生成每日汇总（自动判断风格）
-python main.py daily --account-id wx_xxxxxxxx
+# Summarize a Chinese work group and export to HTML
+grok-summarizer file examples/work_group_zh.txt --output report.html
 
-# 导出为 PDF
-python main.py daily --account-id wx_xxxxxxxx --output report.pdf
+# Generate a fun newspaper-style digest for casual group chats
+grok-summarizer file examples/team_chat_en.txt --style newspaper --lang en
+
+# Pipe any markdown document or clipboard content via stdin
+cat README.md | grok-summarizer file - --type document --model grok-3
 ```
 
-## Agent 使用
+---
 
-```python
-from agent import WechatSummarizerAgent
+## CLI Reference
 
-agent = WechatSummarizerAgent()
+| Command | Description |
+| --- | --- |
+| `grok-summarizer file <path\|->` | Summarize any chat log (`.txt`/`.json`/`.jsonl`/`.csv`), Markdown doc, or `stdin` |
+| `grok-summarizer providers` | Show all supported LLM providers, active default, and API key status |
+| `grok-summarizer register` | Register a local WeChat `db_storage` directory (optional WeChat mode) |
+| `grok-summarizer sessions` | List local WeChat sessions |
+| `grok-summarizer summary` | Summarize a specific WeChat session |
+| `grok-summarizer daily` | Generate a multi-session daily WeChat report with auto style classification |
 
-# 自然语言入口
-result = agent.daily_report(account_id="wx_xxxxxxxx")
+### Common Flags for `file`
 
-# 直接调用
-result = agent.summarize_session(username="群username", date_str="2026-06-15")
-result = agent.get_sessions()
+```text
+--title TITLE          Custom report title (defaults to filename)
+--type {auto,chat,document}
+--style {auto,work,newspaper,doc}
+--lang {auto,zh,en}    Output language (defaults to matching input)
+--provider PROVIDER    Override LLM_PROVIDER (e.g. grok, openai, anthropic, local)
+--model MODEL          Override model name (e.g. grok-3-mini, grok-3)
+--stream               Stream tokens live via SSE
+--output PATH          Export to .md / .html / .pdf / .docx
+--dry-run              Parse input and preview metadata/prompt without calling API
 ```
 
-## LLM 模型配置
+---
 
-编辑 `.env`：
+## Project Structure
+
+```text
+.
+├── main.py              # CLI entry point (universal file mode + WeChat DB mode)
+├── llm.py               # Multi-LLM adapter (native xAI GrokProvider + SSE streaming)
+├── ingest.py            # Universal parser for TXT / MD / JSON / JSONL / CSV / stdin
+├── summarizer.py        # Structured prompt routing & summarization engine
+├── classifier.py        # Automatic work vs. casual chat classifier
+├── exporter.py          # Markdown / HTML / PDF / Word exporter
+├── report_renderer.py   # Work report & newspaper card renderers
+├── stats.py             # 7 statistical modules for WeChat daily reports
+├── config.py            # Environment config & bilingual prompt templates
+├── examples/            # Sample English & Chinese chat logs
+└── tests/               # Unit tests (GrokProvider, ingestion, CLI)
+```
+
+---
+
+## Running Tests
 
 ```bash
-LLM_PROVIDER=anthropic       # anthropic / openai / deepseek / kimi / minimax / dashscope / gemini / local
-ANTHROPIC_API_KEY=sk-ant-xxxxx
-CLAUDE_MODEL=claude-sonnet-4-6
+python3 -m unittest discover -s tests -v
 ```
 
-## Claude Code Skill
+---
 
-将 `SKILL.md` 放到 `~/.claude/skills/wechat-summary/` 即可通过 `/wechat-summary` 命令调用。
+## Roadmap
 
-## 报告风格示例
+- [x] Native xAI Grok API provider (`grok` / `xai`) with SSE streaming
+- [x] Universal chat & document ingestion (`.txt`, `.md`, `.json`, `.jsonl`, `.csv`, `stdin`)
+- [x] Bilingual (`en` / `zh`) auto-detection and structured prompts
+- [ ] Map-reduce chunked summarization for 100k+ token logs
+- [ ] MCP server mode for IDE & agent workflows
 
-### 工作报告
-
-```
-====================================================
-  微信工作群报告
-====================================================
-  日期：2026年6月15日
-  汇总会话数：3 个
-====================================================
-
-──────────────────────────────────────────────────
-  【1】项目A沟通群（群聊）
-──────────────────────────────────────────────────
-
-  📋 概况：今天主要讨论了技术方案选型，B方案已确认。
-
-  ✅ 行动项（共 3 项）
-  • 张明：周五前发出修订版报价单
-  • 李华：联系供应商确认交期
-
-  ✔️ 决策结论
-  • 合同签署时间确定为下周三
-```
-
-### 娱乐报纸
-
-```
-  ╔══════════════════════════════════════════════════╗
-  ║        🗞️  WEIXIN DAILY · 你的群聊小报           ║
-  ║              2026年6月15日 · 第 061526 期              ║
-  ╚══════════════════════════════════════════════════╝
-
-  ┃  📰 头条：周六去哪儿吃饭？妈妈连发5条语音搞定了
-  ┃  💬 金句：「现在还记得当时的情景呢」——爸爸
-  ┃  🏆 发言排行榜
-  ┃    🥇 妈妈        ██████████ 23条
-  ┃    🥈 爸爸        ████████ 17条
-  ┃  🌤️ 极度活跃 | 情绪：😂 笑声不断
-  ┃  🔥 热词：吃饭×12
-```
-
-## 依赖说明
-
-| 格式 | 扩展名 | 依赖 |
-|------|--------|------|
-| Markdown | `.md` | 无 |
-| HTML | `.html` | 无 |
-| PDF | `.pdf` | `pip install weasyprint` |
-| Word | `.docx` | `pip install python-docx` |
-
-## 免责声明
-
-- 本工具仅读取本机微信本地数据库，**不会**发送、修改、删除任何消息
-- 请遵守微信用户协议，不要用于他人数据的违规采集
-- 报告结果基于本地数据，不代表微信官方立场
+---
 
 ## License
 
-MIT
+MIT © [gxjcoo](https://github.com/gxjcoo)

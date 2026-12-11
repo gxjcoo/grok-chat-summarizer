@@ -1,4 +1,5 @@
-"""微信聊天记录总结器 — 主入口"""
+"""Grok Chat & Document Summarizer — CLI 主入口（兼容本地微信数据库模式）"""
+from __future__ import annotations
 import argparse
 import io
 import re
@@ -15,11 +16,112 @@ if sys.platform == "win32":
 import config
 import accounts
 import collector
+import ingest
+import llm
 import summarizer
 import exporter
 import classifier
 import report_renderer
 import stats
+
+
+def cmd_providers(args: argparse.Namespace) -> int:
+    """列出所有支持的 LLM Provider 及其配置状态"""
+    rows = llm.list_providers_status()
+    print(f"{'Provider':<12} {'Active':<8} {'Status':<14} {'Model':<22} {'Env Var'}")
+    print("-" * 82)
+    for r in rows:
+        active_mark = "*" if r["active"] else ""
+        status_mark = "ready" if r["configured"] else "missing key"
+        print(
+            f"{r['provider']:<12} {active_mark:<8} {status_mark:<14} "
+            f"{r['model']:<22} {r['env_hint']}"
+        )
+    print("\nTip: Set LLM_PROVIDER=grok and XAI_API_KEY=xai-... in .env (or pass --provider grok).")
+    return 0
+
+
+def cmd_file(args: argparse.Namespace) -> int:
+    """总结任意聊天记录文件、文档或 stdin 管道内容"""
+    try:
+        parsed = ingest.load_input(
+            args.input,
+            force_type=args.type,
+            title=args.title or "",
+        )
+    except Exception as e:
+        print(f"读取输入失败：{e}", file=sys.stderr)
+        return 1
+
+    if not parsed.text.strip():
+        print("输入内容为空。", file=sys.stderr)
+        return 1
+
+    prompt, resolved_style, resolved_lang = summarizer.build_file_prompt(
+        parsed,
+        style=args.style,
+        lang=args.lang,
+        max_chars=args.max_chars,
+    )
+
+    provider_label = args.provider or os.getenv("LLM_PROVIDER", "grok")
+    m = parsed.metadata
+    print(
+        f"[Input] title={parsed.title} | type={parsed.source_type} | "
+        f"style={resolved_style} | lang={resolved_lang} | "
+        f"items={m.get('msg_count', 0)} | chars={m.get('char_count', 0)}"
+    )
+    if m.get("keywords"):
+        print(f"[Keywords] {m['keywords']}")
+    if parsed.time_range:
+        print(f"[TimeRange] {parsed.time_range}")
+
+    if args.dry_run:
+        est_tokens = max(1, len(prompt) // 3)
+        print(f"[Dry-Run] provider={provider_label} | model={args.model or '(default)'} | est_prompt_tokens~{est_tokens}")
+        print("\n--- Prompt Preview (first 800 chars) ---")
+        print(prompt[:800])
+        if len(prompt) > 800:
+            print(f"... ({len(prompt) - 800} more chars)")
+        return 0
+
+    try:
+        if args.stream:
+            print(f"[LLM] Streaming via {provider_label}...\n")
+            chunks = []
+            for chunk in summarizer.stream_summarize_parsed(
+                parsed,
+                style=args.style,
+                lang=args.lang,
+                provider=args.provider,
+                model=args.model,
+                max_chars=args.max_chars,
+            ):
+                print(chunk, end="", flush=True)
+                chunks.append(chunk)
+            print()
+            report = "".join(chunks).strip()
+        else:
+            report = summarizer.summarize_parsed(
+                parsed,
+                style=args.style,
+                lang=args.lang,
+                provider=args.provider,
+                model=args.model,
+                max_chars=args.max_chars,
+            )
+            print("\n" + "=" * 60)
+            print(report)
+            print("=" * 60)
+    except Exception as e:
+        print(f"LLM 总结失败：{e}", file=sys.stderr)
+        return 1
+
+    if args.output:
+        exporter.export_report(report, args.output, title=f"Summary: {parsed.title}")
+        fmt = exporter.detect_format(args.output)
+        print(f"[+] 报告已保存：{args.output}（{fmt.upper()} 格式）")
+    return 0
 
 
 def cmd_register(args: argparse.Namespace) -> int:
@@ -147,6 +249,8 @@ def cmd_summary(args: argparse.Namespace) -> int:
             metadata=m,
             time_range=time_range,
             style=style,
+            provider=getattr(args, "provider", None),
+            model=getattr(args, "model", None),
         )
     except Exception as e:
         print(f"LLM 总结失败：{e}", file=sys.stderr)
@@ -331,11 +435,46 @@ def cmd_daily(args: argparse.Namespace) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="微信聊天记录总结器（信息特征驱动 + 智能风格适配）")
+    parser = argparse.ArgumentParser(
+        description="Grok Chat & Document Summarizer CLI (with native xAI Grok API & WeChat local DB support)"
+    )
     sub = parser.add_subparsers(dest="cmd", required=True)
 
+    # file (通用聊天记录 / 文档总结)
+    p_file = sub.add_parser("file", help="总结任意聊天记录文件、文档或 stdin（支持 txt/md/json/jsonl/csv）")
+    p_file.add_argument("input", help="输入文件路径，或 '-' 从标准输入读取")
+    p_file.add_argument("--title", default="", help="自定义标题（默认使用文件名）")
+    p_file.add_argument(
+        "--type",
+        choices=["auto", "chat", "document"],
+        default="auto",
+        help="输入类型：auto（自动识别）/ chat / document",
+    )
+    p_file.add_argument(
+        "--style",
+        choices=["auto", "work", "newspaper", "doc"],
+        default="auto",
+        help="报告风格：auto / work（工作报告）/ newspaper（娱乐小报）/ doc（技术文档）",
+    )
+    p_file.add_argument(
+        "--lang",
+        choices=["auto", "zh", "en"],
+        default="auto",
+        help="输出语言：auto（跟随输入语言）/ zh / en",
+    )
+    p_file.add_argument("--provider", default=None, help="LLM Provider（默认 grok，可覆盖环境变量）")
+    p_file.add_argument("--model", default=None, help="模型名称（如 grok-3-mini、grok-3）")
+    p_file.add_argument("--stream", action="store_true", help="开启流式输出（xAI Grok 原生 SSE）")
+    p_file.add_argument("--max-chars", type=int, default=24000, help="最大输入字符数（默认 24000）")
+    p_file.add_argument("--output", help="导出文件路径（支持 .md / .html / .pdf / .docx）")
+    p_file.add_argument("--dry-run", action="store_true", help="仅解析并预览元数据与 Prompt，不调用 API")
+    p_file.set_defaults(func=cmd_file)
+
+    # providers
+    sub.add_parser("providers", help="查看所有 LLM Provider 及 API Key 配置状态").set_defaults(func=cmd_providers)
+
     # register
-    p_reg = sub.add_parser("register", help="注册新账号")
+    p_reg = sub.add_parser("register", help="注册新账号（微信本地数据库模式）")
     p_reg.add_argument("--db-dir", required=True, help="微信 db_storage 目录路径")
     p_reg.add_argument("--purpose", default="", help="账号用途说明，如'工作号'、'私人号'")
     p_reg.add_argument("--account-id", help="自定义账号 ID，不填则自动生成")
@@ -352,11 +491,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_sess.set_defaults(func=cmd_sessions)
 
     # summary
-    p_sum = sub.add_parser("summary", help="总结指定会话")
+    p_sum = sub.add_parser("summary", help="总结指定微信会话")
     p_sum.add_argument("--account-id", required=True, help="账号 ID")
     p_sum.add_argument("--username", required=True, help="微信 username（可从 sessions 获取）")
     p_sum.add_argument("--date", help="指定日期，YYYY-MM-DD，默认不限日期")
     p_sum.add_argument("--limit", type=int, default=100, help="消息条数（不限日期时）")
+    p_sum.add_argument("--provider", default=None, help="LLM Provider（默认 grok）")
+    p_sum.add_argument("--model", default=None, help="模型名称")
     p_sum.add_argument("--output", help="输出文件路径")
     p_sum.set_defaults(func=cmd_summary)
 

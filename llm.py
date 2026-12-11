@@ -1,14 +1,25 @@
-"""统一 LLM 调用接口 — 支持多种大模型 API"""
+"""统一 LLM 调用接口 — 支持 xAI Grok 及多种大模型 API"""
+from __future__ import annotations
 import os
 import json
-import http.client
+import urllib.error
+import urllib.request
 from abc import ABC, abstractmethod
-from typing import Literal
-from dotenv import load_dotenv
+from typing import Iterator
 
 import config
 
-load_dotenv()
+config.load_dotenv()
+
+
+def _format_http_error(provider_label: str, err: urllib.error.HTTPError) -> str:
+    """将 HTTPError 格式化为清晰可读的错误信息"""
+    try:
+        body = err.read().decode("utf-8", errors="replace").strip()
+    except Exception:
+        body = ""
+    detail = body[:400] if body else str(err.reason)
+    return f"[{provider_label}] HTTP {err.code}: {detail}"
 
 
 # ===== Provider 抽象基类 =====
@@ -21,9 +32,123 @@ class LLMProvider(ABC):
         """给定提示词，返回 LLM 生成的文本"""
         raise NotImplementedError
 
+    def stream_complete(self, prompt: str, **kwargs) -> Iterator[str]:
+        """流式生成文本（默认回退为一次性返回）"""
+        yield self.complete(prompt, **kwargs)
+
     @abstractmethod
     def name(self) -> str:
         return "unknown"
+
+
+# ===== xAI Grok (默认推荐) =====
+
+class GrokProvider(LLMProvider):
+    """xAI Grok API (OpenAI-compatible /v1/chat/completions)"""
+
+    def __init__(self, api_key: str = None, model: str = None, base_url: str = None):
+        self.api_key = (
+            api_key
+            or os.getenv("XAI_API_KEY")
+            or os.getenv("GROK_API_KEY")
+            or ""
+        )
+        self.model = (
+            model
+            or os.getenv("XAI_MODEL")
+            or os.getenv("GROK_MODEL")
+            or "grok-3-mini"
+        )
+        self.base_url = (
+            base_url
+            or os.getenv("XAI_BASE_URL")
+            or os.getenv("GROK_BASE_URL")
+            or "https://api.x.ai/v1"
+        )
+
+    def name(self) -> str:
+        return f"grok/{self.model}"
+
+    def _endpoint(self) -> str:
+        base = self.base_url.rstrip("/")
+        if base.endswith("/chat/completions"):
+            return base
+        if "/v1" not in base:
+            return f"{base}/v1/chat/completions"
+        return f"{base}/chat/completions"
+
+    def _build_headers(self) -> dict[str, str]:
+        if not self.api_key:
+            raise RuntimeError(
+                "Missing xAI API key. Set XAI_API_KEY (or GROK_API_KEY) in your environment or .env file."
+            )
+        return {
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {self.api_key}",
+            "User-Agent": "grok-chat-summarizer/1.0",
+        }
+
+    def _build_payload(self, prompt: str, stream: bool = False, **kwargs) -> dict:
+        max_tokens = kwargs.get("max_tokens", config.MAX_TOKENS)
+        temperature = kwargs.get("temperature", config.TEMPERATURE)
+        system_prompt = kwargs.get("system_prompt")
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.append({"role": "user", "content": prompt})
+        payload = {
+            "model": self.model,
+            "messages": messages,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+        }
+        if stream:
+            payload["stream"] = True
+        return payload
+
+    def complete(self, prompt: str, **kwargs) -> str:
+        req = urllib.request.Request(
+            self._endpoint(),
+            data=json.dumps(self._build_payload(prompt, stream=False, **kwargs)).encode("utf-8"),
+            headers=self._build_headers(),
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(_format_http_error(self.name(), e)) from e
+        return data["choices"][0]["message"]["content"].strip()
+
+    def stream_complete(self, prompt: str, **kwargs) -> Iterator[str]:
+        req = urllib.request.Request(
+            self._endpoint(),
+            data=json.dumps(self._build_payload(prompt, stream=True, **kwargs)).encode("utf-8"),
+            headers=self._build_headers(),
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                for raw_line in resp:
+                    line = raw_line.decode("utf-8", errors="replace").strip()
+                    if not line or not line.startswith("data:"):
+                        continue
+                    data_str = line[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        continue
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    text = delta.get("content")
+                    if text:
+                        yield text
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(_format_http_error(self.name(), e)) from e
 
 
 # ===== Anthropic (Claude) =====
@@ -306,6 +431,8 @@ class MiniMaxProvider(LLMProvider):
 # ===== Provider 工厂 =====
 
 _PROVIDER_REGISTRY: dict[str, type[LLMProvider]] = {
+    "grok": GrokProvider,
+    "xai": GrokProvider,
     "anthropic": AnthropicProvider,
     "openai": OpenAIProvider,
     "gemini": GeminiProvider,
@@ -316,36 +443,80 @@ _PROVIDER_REGISTRY: dict[str, type[LLMProvider]] = {
     "minimax": MiniMaxProvider,
 }
 
+_PROVIDER_META = [
+    ("grok", "XAI_API_KEY (or GROK_API_KEY)", "XAI_MODEL", "grok-3-mini"),
+    ("anthropic", "ANTHROPIC_API_KEY", "CLAUDE_MODEL", "claude-sonnet-4-6"),
+    ("openai", "OPENAI_API_KEY", "OPENAI_MODEL", "gpt-4o"),
+    ("gemini", "GEMINI_API_KEY", "GEMINI_MODEL", "gemini-2.0-flash"),
+    ("deepseek", "DEEPSEEK_API_KEY", "DEEPSEEK_MODEL", "deepseek-chat"),
+    ("dashscope", "DASHSCOPE_API_KEY", "DASHSCOPE_MODEL", "qwen-long"),
+    ("kimi", "KIMI_API_KEY", "KIMI_MODEL", "moonshot-v1-8k"),
+    ("minimax", "MINIMAX_API_KEY", "MINIMAX_MODEL", "abab6.5s-chat"),
+    ("local", "LOCAL_LLM_BASE_URL", "LOCAL_LLM_MODEL", "qwen2.5"),
+]
 
-def create_provider(name: str = None) -> LLMProvider:
+
+def list_providers_status() -> list[dict]:
+    """返回所有内置 Provider 的配置状态"""
+    active = os.getenv("LLM_PROVIDER", "grok").lower()
+    results = []
+    for pname, key_env, model_env, default_model in _PROVIDER_META:
+        if pname == "grok":
+            configured = bool(os.getenv("XAI_API_KEY") or os.getenv("GROK_API_KEY"))
+            model = os.getenv("XAI_MODEL") or os.getenv("GROK_MODEL") or default_model
+            is_active = active in ("grok", "xai")
+        elif pname == "local":
+            configured = bool(os.getenv("LOCAL_LLM_BASE_URL"))
+            model = os.getenv(model_env, default_model)
+            is_active = active == pname
+        else:
+            configured = bool(os.getenv(key_env))
+            model = os.getenv(model_env, default_model)
+            is_active = active == pname
+        results.append({
+            "provider": pname,
+            "active": is_active,
+            "configured": configured,
+            "model": model,
+            "env_hint": key_env,
+        })
+    return results
+
+
+def create_provider(name: str = None, model: str = None) -> LLMProvider:
     """
     根据配置名称创建 LLM Provider。
 
-    读取环境变量 LLM_PROVIDER 确定使用哪个 Provider。
-    支持：anthropic / openai / gemini / local / dashscope / deepseek / kimi / minimax
-
-    示例：
-        os.environ["LLM_PROVIDER"] = "deepseek"
-        os.environ["DEEPSEEK_API_KEY"] = "sk-..."
-        provider = create_provider()
+    读取环境变量 LLM_PROVIDER 确定使用哪个 Provider（默认 grok）。
+    支持：grok / xai / anthropic / openai / gemini / local / dashscope / deepseek / kimi / minimax
     """
-    name = name or os.getenv("LLM_PROVIDER", "anthropic")
+    name = (name or os.getenv("LLM_PROVIDER", "grok")).lower()
     if name not in _PROVIDER_REGISTRY:
         raise ValueError(
             f"未知的 LLM Provider：{name}，支持的：{list(_PROVIDER_REGISTRY.keys())}"
         )
-    return _PROVIDER_REGISTRY[name]()
+    cls = _PROVIDER_REGISTRY[name]
+    return cls(model=model) if model else cls()
 
 
 # ===== 统一调用入口 =====
 
-def complete(prompt: str, provider_name: str = None, **kwargs) -> str:
+def complete(prompt: str, provider_name: str = None, model: str = None, **kwargs) -> str:
     """
     统一调用入口，根据配置自动选择 Provider。
 
     环境变量：
-        LLM_PROVIDER   — 提供商名称（默认 anthropic）
+        LLM_PROVIDER   — 提供商名称（默认 grok）
+        XAI_API_KEY    — xAI Grok API Key
         *_<MODEL/KEY/BASE_URL> — 各 Provider 的配置
     """
-    provider = create_provider(provider_name)
+    provider = create_provider(provider_name, model=model)
     return provider.complete(prompt, **kwargs)
+
+
+def stream_complete(
+    prompt: str, provider_name: str = None, model: str = None, **kwargs
+) -> Iterator[str]:
+    """统一流式调用入口"""
+    provider = create_provider(provider_name, model=model)
+    return provider.stream_complete(prompt, **kwargs)

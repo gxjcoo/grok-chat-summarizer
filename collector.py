@@ -1,4 +1,5 @@
 """聊天记录采集器 — 含元数据提取"""
+from __future__ import annotations
 import json
 import shlex
 import subprocess

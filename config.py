@@ -1,8 +1,26 @@
 """配置管理"""
+from __future__ import annotations
 import os
 import re
 from pathlib import Path
-from dotenv import load_dotenv
+
+try:
+    from dotenv import load_dotenv
+except ImportError:
+    def load_dotenv(dotenv_path: Path | str | None = None, **kwargs) -> bool:
+        path = Path(dotenv_path) if dotenv_path else Path(__file__).resolve().parent / ".env"
+        if not path.exists():
+            return False
+        for raw_line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = val
+        return True
 
 load_dotenv()
 
@@ -13,7 +31,12 @@ ACCOUNTS_DIR = STATE_DIR / "accounts"
 EXPORTS_DIR = PROJECT_ROOT / "exports"
 
 # ===== LLM 配置 =====
-LLM_PROVIDER = os.getenv("LLM_PROVIDER", "anthropic")
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "grok")
+
+# xAI Grok（默认推荐）
+XAI_API_KEY = os.getenv("XAI_API_KEY", "") or os.getenv("GROK_API_KEY", "")
+XAI_MODEL = os.getenv("XAI_MODEL", "") or os.getenv("GROK_MODEL", "grok-3-mini")
+XAI_BASE_URL = os.getenv("XAI_BASE_URL", "https://api.x.ai/v1")
 
 # Anthropic
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY", "")
@@ -282,3 +305,153 @@ GROUP_NEWSPAPER_PROMPT = '''你是一个群聊趣闻编辑，负责把聊天记�
 
 请用中文回复。如果没有相关内容，如实说明，不要编造。
 '''
+
+
+# -----------------------------------------------------------------------------
+# 通用文档摘要模板（file 命令用，中文）
+# -----------------------------------------------------------------------------
+DOCUMENT_SUMMARY_PROMPT = """你是一个专业的技术文档与长文本分析助手。请从以下文档内容中提取核心信息，按结构化格式输出。
+
+【文档基本信息】
+- 文档名称：{doc_name}
+- 内容长度：约 {char_count} 字符
+- 高频关键词：{keywords}
+
+【文档内容】
+{content}
+
+【输出要求】
+
+## 核心概要（Executive Summary）
+用 2-4 句话概括文档的主旨、背景与核心结论。
+
+## 关键要点（Key Takeaways）
+按重要程度列出 3-7 条核心论点、事实或技术细节。
+
+## 行动项与建议（Action Items & Next Steps）
+提取文档中提到的待办任务、执行建议或后续步骤（如果有）。如果没有，输出“无”。
+
+## 关键数据与引用（Key Figures & References）
+提取文档中的关键数据、指标、时间节点、链接、版本号或重要名词。如果没有，输出“无”。
+
+## 待确认问题 / 风险点（Open Questions & Risks）
+指出文档中尚未解决的问题、假设前提或潜在风险。如果没有，输出“无”。
+
+请用中文回复，简洁准确，不要编造原文未提及的信息。"""
+
+
+# -----------------------------------------------------------------------------
+# English Chat Summary Prompt (for international / English chat logs)
+# -----------------------------------------------------------------------------
+CHAT_SUMMARY_PROMPT_EN = """You are an expert chat log analyst. Extract all actionable and notable information from the following conversation into a clean structured Markdown report.
+
+[Conversation Metadata]
+- Title: {chat_name}
+- Type: {chat_type}
+- Time Range: {time_range}
+- Messages: {msg_count}
+- Active Participants: {active_participants}
+- Top Keywords: {keywords}
+
+[Messages]
+{messages}
+
+[Output Format]
+
+## Overview
+A concise 1-2 sentence summary of the main topic and conversation state (active / aligned / blocked / decision made).
+
+## Action Items
+List every concrete commitment or follow-up task.
+Format: - **[Owner]** Task description (Due: if mentioned)
+If none, write "None".
+
+## Decisions
+List all explicitly confirmed agreements or decisions and who confirmed them.
+If none, write "None".
+
+## Key Mentions
+Important links, files, figures, versions, contacts, or references shared, noting who shared them.
+If none, write "None".
+
+## Dates & Deadlines
+Explicit dates, meetings, milestones, or deadlines mentioned.
+If none, write "None".
+
+## Key Statements
+1-3 high-signal quotes or messages that best capture the discussion, attributed to their speaker.
+
+## Open Questions & Risks
+Unresolved questions, blockers, disagreements, or items waiting for a response.
+If none, write "None".
+
+Respond in clear, concise English. Do not fabricate facts not present in the log."""
+
+
+# -----------------------------------------------------------------------------
+# English Newspaper Style Prompt (for casual group chats)
+# -----------------------------------------------------------------------------
+GROUP_NEWSPAPER_PROMPT_EN = """You are a witty newsletter editor turning a group chat log into a fun daily digest.
+
+[Group Metadata]
+- Group: {chat_name}
+- Time Range: {time_range}
+- Messages: {msg_count}
+- Active Speakers: {active_participants}
+- Top Keywords: {keywords}
+
+[Messages]
+{messages}
+
+[Output Format]
+Avoid corporate jargon. Keep it lively and grounded in the actual messages.
+
+## Headline
+One punchy newspaper-style headline (8-18 words) capturing the hottest topic.
+
+## Quick Snapshot
+2-4 sentences summarizing the vibe and main threads of the chat.
+
+## Quote Hall of Fame
+Top 1-3 memorable or funny quotes, attributed to their speakers.
+
+## Highlight Moments
+Funniest exchanges, hot takes, or notable interactions. Write "None" if quiet.
+
+## Cliffhangers
+Unfinished stories or debates left hanging. Write "None" if none.
+
+Respond in English. Stay faithful to the actual messages."""
+
+
+# -----------------------------------------------------------------------------
+# English Document Summary Prompt (for notes, specs, PRDs, articles)
+# -----------------------------------------------------------------------------
+DOCUMENT_SUMMARY_PROMPT_EN = """You are an expert technical writer and document analyst. Distill the following document into a clear, structured Markdown summary.
+
+[Document Metadata]
+- Title: {doc_name}
+- Length: ~{char_count} characters
+- Top Keywords: {keywords}
+
+[Document Content]
+{content}
+
+[Output Format]
+
+## Executive Summary
+2-4 sentences capturing the purpose, context, and core conclusions.
+
+## Key Takeaways
+3-7 bullet points highlighting the most important arguments, architecture details, or facts.
+
+## Action Items & Next Steps
+Concrete tasks, recommendations, or follow-ups mentioned in the text. Write "None" if none.
+
+## Key Figures, Links & References
+Metrics, dates, versions, URLs, or key entities mentioned. Write "None" if none.
+
+## Open Questions & Risks
+Unresolved questions, assumptions, or potential risks. Write "None" if none.
+
+Respond in clear, concise English. Do not invent facts outside the source text."""

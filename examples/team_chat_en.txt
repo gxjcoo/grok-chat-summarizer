@@ -1,0 +1,8 @@
+[2026-12-11 09:30] Alice: Morning team! Quick sync on the v0.2 Grok API release.
+[2026-12-11 09:32] Bob: Streaming SSE support is merged. Latency on grok-3-mini looks super fast (~420ms TTFT).
+[2026-12-11 09:35] Carol: Nice! Should we default LLM_PROVIDER to grok and keep Anthropic/OpenAI as fallbacks?
+[2026-12-11 09:36] Alice: Yes, confirmed. Let's make grok the default provider and support XAI_API_KEY out of the box.
+[2026-12-11 09:39] Bob: I'll finish unit tests for JSON/CSV chat ingestion by Friday 6 PM.
+[2026-12-11 09:42] Carol: I'll update the English README and record a terminal GIF demo before the weekend.
+[2026-12-11 09:45] Alice: One open question — should we add MCP server mode in v0.3?
+[2026-12-11 09:47] Bob: Definitely yes, let's track it in GitHub Issues after v0.2 ships.

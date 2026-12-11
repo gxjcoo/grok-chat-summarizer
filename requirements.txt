@@ -1,11 +1,15 @@
-# 核心依赖
-wechat-cli>=0.2.4
-anthropic>=0.40.0
+# Core dependency (zero heavy SDKs required for xAI Grok / OpenAI-compatible APIs)
 python-dotenv>=1.0.0
 
-# 可选：Word 导出（pip install python-docx）
+# Optional: WeChat local database mode
+# wechat-cli>=0.2.4
+
+# Optional: Anthropic Claude provider
+# anthropic>=0.40.0
+
+# Optional: Word export
 # python-docx>=1.1.0
 
-# 可选：PDF 导出（二选一）
-# 方式1（推荐，纯 Python）：pip install weasyprint
-# 方式2（需系统安装 wkhtmltopdf）：pip install pdfkit
+# Optional: PDF export (choose one)
+# weasyprint>=60.0
+# pdfkit>=1.0.0
