@@ -23,8 +23,8 @@
 ### 1. 安装
 
 ```bash
-git clone https://github.com/gxjcoo/wechat-summarizer1.git
-cd wechat-summarizer1
+git clone https://github.com/gxjcoo/grok-chat-summarizer.git
+cd grok-chat-summarizer
 pip install -e .
 ```
 

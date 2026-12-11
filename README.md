@@ -1,5 +1,9 @@
 # Grok Chat & Document Summarizer
 
+[![CI](https://github.com/gxjcoo/grok-chat-summarizer/actions/workflows/ci.yml/badge.svg)](https://github.com/gxjcoo/grok-chat-summarizer/actions/workflows/ci.yml)
+[![Python](https://img.shields.io/badge/python-3.9%2B-blue)](https://www.python.org/)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 > **Powered by xAI Grok API** · Zero-bloat Python CLI for turning noisy chat logs (TXT / JSON / JSONL / CSV / stdin / local WeChat DB) and long documents into structured reports, action items, or newspaper-style digests.
 
 [中文文档 (README_CN.md)](./README_CN.md)
@@ -27,8 +31,8 @@ Teams and developers drown in chat threads, meeting transcripts, and exported lo
 ### 1. Install
 
 ```bash
-git clone https://github.com/gxjcoo/wechat-summarizer1.git
-cd wechat-summarizer1
+git clone https://github.com/gxjcoo/grok-chat-summarizer.git
+cd grok-chat-summarizer
 pip install -e .
 ```
 
